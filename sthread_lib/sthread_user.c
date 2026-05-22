@@ -30,7 +30,18 @@ struct _sthread {
   int join_tid;
   void* join_ret;
   void* args;
-  int tid;          /* meramente informativo */
+  int tid; 
+  
+  //eslaclonamento
+  int prioridade_atual;
+  int prioridade_base;
+
+  int quantum_restante;
+  int quantum_base;
+
+  int nice;
+
+  int prioridade_dinamica;
 };
 
 
@@ -60,6 +71,79 @@ void sthread_aux_start(void){
   sthread_user_exit((void*)0);
 }
 
+//função pra percorer a fila exe_thr_list para encontrar a fila com maior prioridade
+struct _sthread *escolher_proxima_thread(void) {
+   if(queue_is_empty(exe_thr_list)) {
+      return NULL;
+   }
+
+   queue_t *fila_temporaria = create_queue();
+
+   struct _sthread *melhor_thread = NULL;
+   int melhor_prioridade = -99999;
+
+   while(!queue_is_empty(exe_thr_list)) {
+
+      struct _sthread *thread = queue_remove(exe_thr_list);
+
+      if(thread->prioridade_dinamica > melhor_prioridade) {
+         if(melhor_thread != NULL) {
+            queue_insert(fila_temporaria, melhor_thread);
+         }
+         melhor_thread = thread;
+         melhor_prioridade = thread->prioridade_dinamica;
+
+      } else {
+         queue_insert(fila_temporaria, thread);
+      }
+   }
+
+   //para devolver resto da fila
+   while(!queue_is_empty(fila_temporaria)) {
+      queue_insert(exe_thr_list, queue_remove(fila_temporaria));
+   }
+
+   delete_queue(fila_temporaria);
+
+   //re-inserir a thread escolhida
+   //queue_insert(exe_thr_list, melhor_thread);
+
+   return melhor_thread;
+}
+
+/*struct _sthread *escolher_proxima_thread(void) {
+   if(queue_is_empty(exe_thr_list)) {
+      return NULL;
+   }
+
+   queue_t *fila_temporaria = create_queue();
+
+   struct _sthread *melhor_thread = NULL;
+   int melhor_prioridade = -99999;
+
+   while(!queue_is_empty(exe_thr_list)) {
+
+      struct _sthread *thread = queue_remove(exe_thr_list);
+
+      if(thread->prioridade_dinamica > melhor_prioridade) {
+         if(melhor_thread != NULL) {
+            queue_insert(fila_temporaria, melhor_thread);
+         }
+
+         melhor_thread = thread;
+         melhor_prioridade = thread->prioridade_dinamica;
+      } else {
+         queue_insert(fila_temporaria, thread);
+      }
+   }
+
+   while(!queue_is_empty(fila_temporaria)) {
+      queue_insert(exe_thr_list, queue_remove(fila_temporaria));
+   }
+
+   return melhor_thread;
+}*/
+
 void sthread_user_dispatcher(void);
 
 void sthread_user_init(void) {
@@ -79,6 +163,19 @@ void sthread_user_init(void) {
   main_thread->join_tid = 0;
   main_thread->join_ret = NULL;
   main_thread->tid = tid_gen++;
+
+  //inicializando os novos campos adicionados na estrutura sthread
+  main_thread->prioridade_base = 5;
+  main_thread->prioridade_atual = 5;
+
+  main_thread->quantum_base = 3;
+  main_thread->quantum_restante = 3;
+
+  main_thread->nice = 0;
+
+  main_thread->prioridade_dinamica = 5;
+
+  //inicialização terminada
   
   active_thr = main_thread;
 
@@ -97,6 +194,18 @@ sthread_t sthread_user_create(sthread_start_func_t start_routine, void *arg)
   new_thread->join_tid = 0;
   new_thread->join_ret = NULL;
   new_thread->saved_ctx = sthread_new_ctx(func);
+
+  //inicializando as novas variaveis adicionadas na struct
+  new_thread->prioridade_base = 5;
+  new_thread->prioridade_atual = 5;
+
+  new_thread->quantum_base = 3;
+  new_thread->quantum_restante = 3;
+
+  new_thread->nice = 0;
+
+  new_thread->prioridade_dinamica = 5;
+  //fim das inicializações
   
   splx(HIGH);
   new_thread->tid = tid_gen++;
@@ -109,7 +218,8 @@ sthread_t sthread_user_create(sthread_start_func_t start_routine, void *arg)
 void sthread_user_exit(void *ret) {
   splx(HIGH);
    
-   int is_zombie = 1;
+   //int is_zombie = 1;
+   int has_joiners = 0;
 
    // unblock threads waiting in the join list
    queue_t *tmp_queue = create_queue();   
@@ -120,7 +230,8 @@ void sthread_user_exit(void *ret) {
       if (thread->join_tid == active_thr->tid) {
          thread->join_ret = ret;
          queue_insert(exe_thr_list,thread);
-         is_zombie = 0;
+         has_joiners = 1;
+         //is_zombie = 0;
       } else {
          queue_insert(tmp_queue,thread);
       }
@@ -128,7 +239,7 @@ void sthread_user_exit(void *ret) {
    delete_queue(join_thr_list);
    join_thr_list = tmp_queue;
  
-   if (is_zombie) {
+   if (!has_joiners) {
       queue_insert(zombie_thr_list, active_thr);
    } else {
       queue_insert(dead_thr_list, active_thr);
@@ -146,7 +257,13 @@ void sthread_user_exit(void *ret) {
   
    // remove from exec list
    struct _sthread *old_thr = active_thr;
-   active_thr = queue_remove(exe_thr_list);
+   active_thr = escolher_proxima_thread();
+
+   if (active_thr == NULL) {
+      printf("ERRO: não há threads para executar\n");
+      exit(1);
+   }
+
    sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
 
    splx(LOW);
@@ -182,7 +299,13 @@ void sthread_user_yield(void)
   struct _sthread *old_thr;
   old_thr = active_thr;
   queue_insert(exe_thr_list, old_thr);
-  active_thr = queue_remove(exe_thr_list);
+  active_thr = escolher_proxima_thread();
+
+  if(active_thr == NULL) {
+   printf("Não há threads para executar\n");
+   exit(1);
+  }
+
   sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
   splx(LOW);
 }
@@ -225,9 +348,13 @@ int sthread_user_join(sthread_t thread, void **value_ptr)
    while (!queue_is_empty(zombie_thr_list)) {
       struct _sthread *zthread = queue_remove(zombie_thr_list);
       if (thread->tid == zthread->tid) {
-         *value_ptr = thread->join_ret;
-         queue_insert(dead_thr_list,thread);
+
+         if(value_ptr != NULL)
+            *value_ptr = zthread->join_ret;
+
+         queue_insert(dead_thr_list,zthread);
          found = 1;
+
       } else {
          queue_insert(tmp_queue,zthread);
       }
@@ -285,12 +412,19 @@ int sthread_user_join(sthread_t thread, void **value_ptr)
       
       struct _sthread *old_thr = active_thr;
       queue_insert(join_thr_list, old_thr);
-      active_thr = queue_remove(exe_thr_list);
+      active_thr = escolher_proxima_thread();
       printf ("Active is 0:%d\n", (active_thr == NULL));
       printf ("Old is 0:%d\n", (old_thr == NULL));
+
+      if(active_thr == NULL) {
+         printf("Erro: não há threads para executar\n");
+         exit(1);
+      }
+
       sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
   
-      *value_ptr = thread->join_ret;
+      /*if(value_ptr != NULL)
+      *value_ptr = khjh->join_ret;*/
    }
    
    splx(LOW);
@@ -313,7 +447,13 @@ int sthread_user_sleep(int time)
 
    queue_insert(sleep_thr_list,active_thr); 
    sthread_t old_thr = active_thr;
-   active_thr = queue_remove(exe_thr_list);
+   active_thr = escolher_proxima_thread();
+
+   if(active_thr == NULL) {
+      printf("Erro: não há threads para executar\n");
+      exit(1);
+   }
+
    sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
    
    splx(LOW);
@@ -368,6 +508,19 @@ void sthread_user_mutex_lock(sthread_mutex_t lock)
     atomic_clear(&(lock->l));
   } else {
     queue_insert(lock->queue, active_thr);
+
+    //remove da fila de execução
+    queue_t *tmp = create_queue();
+
+    while(!queue_is_empty(exe_thr_list)) {
+      struct _sthread *t = queue_remove(exe_thr_list);
+      if(t != active_thr) {
+         queue_insert(tmp, t);
+      }
+    }
+
+    delete_queue(exe_thr_list);
+    exe_thr_list = tmp;
     
     atomic_clear(&(lock->l));
 
@@ -375,7 +528,14 @@ void sthread_user_mutex_lock(sthread_mutex_t lock)
     struct _sthread *old_thr;
     old_thr = active_thr;
     //queue_insert(exe_thr_list, old_thr);
-    active_thr = queue_remove(exe_thr_list);
+    active_thr = escolher_proxima_thread();
+
+    if(active_thr == NULL) {
+      printf("Erro: não há threads para executar\n");
+      exit(1);
+    }
+
+
     sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
 
     splx(LOW);
@@ -460,7 +620,14 @@ void sthread_user_monitor_wait(sthread_mon_t mon)
 	struct _sthread *old_thr;
 	old_thr = active_thr;
 	//queue_insert(exe_thr_list, old_thr);
-	active_thr = queue_remove(exe_thr_list);
+	active_thr = escolher_proxima_thread();
+
+   if(active_thr == NULL) {
+      printf("Erro: não há threads para executar\n");
+      exit(1);
+   }
+
+
 	sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
 	splx(LOW);
 }
