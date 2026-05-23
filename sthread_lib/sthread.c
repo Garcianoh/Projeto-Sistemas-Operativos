@@ -27,8 +27,17 @@ void sthread_init(void) {
 
 sthread_t sthread_create(sthread_start_func_t start_routine, void *arg) {
   sthread_t newth;
-  IMPL_CHOOSE(newth = sthread_pthread_create(start_routine, arg),
-	      newth = sthread_user_create(start_routine, arg));
+
+  #ifdef USE_PTHREADS
+  newth = sthread_pthread_create(start_routine, arg);
+
+  #else
+
+  newth = sthread_user_create(start_routine, arg, 5);
+
+  #endif
+  /*IMPL_CHOOSE(newth = sthread_pthread_create(start_routine, arg, 5),
+	      newth = sthread_user_create(start_routine, arg, 5));*/
   return newth;
 }
 
@@ -46,6 +55,10 @@ int sthread_sleep(int time) {
 
 int sthread_join(sthread_t thread, void **value_ptr) {
   return IMPL_CHOOSE(sthread_pthread_join(thread,value_ptr),sthread_user_join(thread,value_ptr));
+}
+
+int sthread_nice(int nice) {
+  return IMPL_CHOOSE(-1, sthread_user_nice(nice));
 }
 
 /**********************************************************************/

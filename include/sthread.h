@@ -58,6 +58,8 @@ int sthread_sleep(int time);
 
 
 int sthread_join(sthread_t thread, void **value_ptr);
+
+int sthread_nice(int nice);
  
 
 /**********************************************************************/

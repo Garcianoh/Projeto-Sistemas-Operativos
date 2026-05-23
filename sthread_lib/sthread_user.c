@@ -22,6 +22,7 @@
 #include <sthread_user.h>
 #include "queue.h"
 
+#define MAX_PRIORITY 15
 
 struct _sthread {
   sthread_ctx_t *saved_ctx;
@@ -44,8 +45,14 @@ struct _sthread {
   int prioridade_dinamica;
 };
 
+typedef struct {
+   queue_t *filas[MAX_PRIORITY];
+} runqueue_t;
 
-static queue_t *exe_thr_list;         /* lista de threads executaveis */
+
+static runqueue_t *fila_ativas;  //threads prontas para executar
+static runqueue_t *fila_expiradas; //threads que gastaram quantum
+//static queue_t *exe_thr_list;         /* lista de threads executaveis */
 static queue_t *dead_thr_list;        /* lista de threads "mortas" */
 static queue_t *sleep_thr_list;
 static queue_t *join_thr_list;
@@ -65,14 +72,85 @@ static long Clock;
 
 void sthread_user_free(struct _sthread *thread);
 
+//procedimento para fazer o recalculo
+void recalcular_prioridade_quantum(struct _sthread *thr) {
+
+   //tarefas fixas não mudam
+   if(thr->prioridade_base >= 0 && thr->prioridade_base <= 4) {
+
+      thr->prioridade_dinamica = thr->prioridade_base;
+      thr->quantum_restante = thr->quantum_base;
+
+      return;
+   }
+
+   int quantum_por_sobrou = thr->quantum_restante;
+
+   //novo quantum
+   thr->quantum_restante = thr->quantum_base + (quantum_por_sobrou / 2);
+
+   //nova prioridade
+   thr->prioridade_dinamica = thr->prioridade_base - quantum_por_sobrou + thr->nice;
+
+   //limitar entre 5 e 14
+   if(thr->prioridade_dinamica < 5)
+      thr->prioridade_dinamica = 5;
+
+   if(thr->prioridade_dinamica > 14)
+      thr->prioridade_dinamica = 14;
+}
+
+//função auxiliar
+runqueue_t *create_runqueue(void) {
+   runqueue_t *rq = malloc(sizeof(runqueue_t));
+
+   for(int i=0; i<MAX_PRIORITY; i++) {
+      rq->filas[i] = create_queue();
+   }
+
+   return rq;
+}
+
 void sthread_aux_start(void){
   splx(LOW);
   active_thr->start_routine_ptr(active_thr->args);
   sthread_user_exit((void*)0);
 }
 
+//função para escolher outra tarefa
+struct _sthread *escolher_proxima_thread(void)
+{
+    for(int i = 0; i < MAX_PRIORITY; i++) {
+
+        if(!queue_is_empty(fila_ativas->filas[i])) {
+
+            return queue_remove(fila_ativas->filas[i]);
+        }
+    }
+
+    // troca épocas
+    runqueue_t *tmp = fila_ativas;
+    fila_ativas = fila_expiradas;
+    fila_expiradas = tmp;
+
+    // tenta novamente
+    for(int i = 0; i < MAX_PRIORITY; i++) {
+
+        if(!queue_is_empty(fila_ativas->filas[i])) {
+
+         struct _sthread *t = queue_remove(fila_ativas->filas[i]);
+         //t->quantum_restante = t->quantum_base;
+         return t;
+
+            //return queue_remove(fila_ativas->filas[i]);
+        }
+    }
+
+    return NULL;
+}
+
 //função pra percorer a fila exe_thr_list para encontrar a fila com maior prioridade
-struct _sthread *escolher_proxima_thread(void) {
+/*struct _sthread *escolher_proxima_thread(void) {
    if(queue_is_empty(exe_thr_list)) {
       return NULL;
    }
@@ -109,46 +187,90 @@ struct _sthread *escolher_proxima_thread(void) {
    //queue_insert(exe_thr_list, melhor_thread);
 
    return melhor_thread;
-}
+} */
 
-/*struct _sthread *escolher_proxima_thread(void) {
-   if(queue_is_empty(exe_thr_list)) {
-      return NULL;
-   }
+struct _sthread *remover_proxima_thread(void)
+{
+   for(int i = 0; i < MAX_PRIORITY; i++) {
 
-   queue_t *fila_temporaria = create_queue();
+      if(!queue_is_empty(fila_ativas->filas[i])) {
 
-   struct _sthread *melhor_thread = NULL;
-   int melhor_prioridade = -99999;
-
-   while(!queue_is_empty(exe_thr_list)) {
-
-      struct _sthread *thread = queue_remove(exe_thr_list);
-
-      if(thread->prioridade_dinamica > melhor_prioridade) {
-         if(melhor_thread != NULL) {
-            queue_insert(fila_temporaria, melhor_thread);
-         }
-
-         melhor_thread = thread;
-         melhor_prioridade = thread->prioridade_dinamica;
-      } else {
-         queue_insert(fila_temporaria, thread);
+         return queue_remove(fila_ativas->filas[i]);
       }
    }
 
-   while(!queue_is_empty(fila_temporaria)) {
-      queue_insert(exe_thr_list, queue_remove(fila_temporaria));
-   }
+   return NULL;
+}
 
-   return melhor_thread;
+void check_preemption(void)
+{
+    splx(HIGH);
+
+    struct _sthread *next = remover_proxima_thread();
+
+    if(next == NULL) {
+        splx(LOW);
+        return;
+    }
+
+    if(next->prioridade_dinamica < active_thr->prioridade_dinamica) {
+
+        struct _sthread *old = active_thr;
+
+        queue_insert(
+            fila_ativas->filas[old->prioridade_dinamica],
+            old
+        );
+
+        active_thr = next;
+
+        sthread_switch(
+            old->saved_ctx,
+            active_thr->saved_ctx
+        );
+
+    } else {
+
+        queue_insert(
+            fila_ativas->filas[next->prioridade_dinamica],
+            next
+        );
+    }
+
+    splx(LOW);
+}
+
+/*void check_preemption(void)
+{
+    //struct _sthread *next = escolher_proxima_thread();
+    struct _sthread *next = remover_proxima_thread();
+
+    if (next == NULL) return;
+
+    if (next->prioridade_dinamica < active_thr->prioridade_dinamica) {
+
+        struct _sthread *old = active_thr;
+
+        queue_insert(
+            fila_ativas->filas[active_thr->prioridade_dinamica],
+            active_thr
+        );
+
+        active_thr = next;
+
+        sthread_switch(old->saved_ctx, active_thr->saved_ctx);
+    }
 }*/
+
 
 void sthread_user_dispatcher(void);
 
 void sthread_user_init(void) {
 
-  exe_thr_list = create_queue();
+  //exe_thr_list = create_queue();
+  fila_ativas = create_runqueue();
+  fila_expiradas = create_runqueue();
+
   dead_thr_list = create_queue();
   sleep_thr_list = create_queue();
   join_thr_list = create_queue();
@@ -168,8 +290,8 @@ void sthread_user_init(void) {
   main_thread->prioridade_base = 5;
   main_thread->prioridade_atual = 5;
 
-  main_thread->quantum_base = 3;
-  main_thread->quantum_restante = 3;
+  main_thread->quantum_base = 5;
+  main_thread->quantum_restante = 5;
 
   main_thread->nice = 0;
 
@@ -184,7 +306,7 @@ void sthread_user_init(void) {
 }
 
 
-sthread_t sthread_user_create(sthread_start_func_t start_routine, void *arg)
+sthread_t sthread_user_create(sthread_start_func_t start_routine, void *arg, int priority)
 {
   struct _sthread *new_thread = (struct _sthread*)malloc(sizeof(struct _sthread));
   sthread_ctx_start_func_t func = sthread_aux_start;
@@ -196,20 +318,21 @@ sthread_t sthread_user_create(sthread_start_func_t start_routine, void *arg)
   new_thread->saved_ctx = sthread_new_ctx(func);
 
   //inicializando as novas variaveis adicionadas na struct
-  new_thread->prioridade_base = 5;
-  new_thread->prioridade_atual = 5;
+  new_thread->prioridade_base = priority;
+  new_thread->prioridade_atual = priority;
 
-  new_thread->quantum_base = 3;
-  new_thread->quantum_restante = 3;
+  new_thread->quantum_base = 5;
+  new_thread->quantum_restante = 5;
 
   new_thread->nice = 0;
 
-  new_thread->prioridade_dinamica = 5;
+  new_thread->prioridade_dinamica = priority;
   //fim das inicializações
   
   splx(HIGH);
   new_thread->tid = tid_gen++;
-  queue_insert(exe_thr_list, new_thread);
+  queue_insert(fila_ativas->filas[new_thread->prioridade_dinamica], new_thread);
+  check_preemption();
   splx(LOW);
   return new_thread;
 }
@@ -229,7 +352,8 @@ void sthread_user_exit(void *ret) {
       printf("Test join list: join_tid=%d, active->tid=%d\n", thread->join_tid, active_thr->tid);
       if (thread->join_tid == active_thr->tid) {
          thread->join_ret = ret;
-         queue_insert(exe_thr_list,thread);
+         queue_insert(fila_ativas->filas[thread->prioridade_dinamica], thread);
+         //queue_insert(exe_thr_list,thread);
          has_joiners = 1;
          //is_zombie = 0;
       } else {
@@ -245,14 +369,48 @@ void sthread_user_exit(void *ret) {
       queue_insert(dead_thr_list, active_thr);
    }
    
+/* pode acontecer se a unica thread em execucao fizer */
+/* sthread_exit(0). Este codigo garante que o programa sai bem. */
+   int vazia = 1;
 
-   if(queue_is_empty(exe_thr_list)){  /* pode acontecer se a unica thread em execucao fizer */
-    free(exe_thr_list);              /* sthread_exit(0). Este codigo garante que o programa sai bem. */
+   for(int i = 0; i < MAX_PRIORITY; i++) {
+
+      if(!queue_is_empty(fila_ativas->filas[i])) {
+
+         vazia = 0;
+         break;
+      }
+   }
+
+   if(vazia) {
+
+      for(int i = 0; i < MAX_PRIORITY; i++) {
+
+         if(!queue_is_empty(fila_expiradas->filas[i])) {
+
+            vazia = 0;
+            break;
+         }
+      }
+   }
+
+   if(vazia) {
+
+      delete_queue(dead_thr_list);
+
+      sthread_user_free(active_thr);
+
+      printf("Sem threads executáveis!\n");
+
+      exit(0);
+   }
+   /*if(queue_is_empty(exe_thr_list)){
+    free(exe_thr_list);              
     delete_queue(dead_thr_list);
     sthread_user_free(active_thr);
     printf("Exec queue is empty!\n");
     exit(0);
-  }
+  }*/
 
   
    // remove from exec list
@@ -270,7 +428,56 @@ void sthread_user_exit(void *ret) {
 }
 
 
-void sthread_user_dispatcher(void)
+void sthread_user_dispatcher(void) {
+
+   Clock++;
+
+   //acordar threads adormecidas
+   queue_t *tmp_queue = create_queue();
+
+   while (!queue_is_empty(sleep_thr_list)) {
+      struct _sthread *thread = queue_remove(sleep_thr_list);
+
+      if(thread->wake_time <= Clock) {
+         thread->wake_time = 0;
+
+         queue_insert(fila_ativas->filas[thread->prioridade_dinamica], thread);
+         check_preemption();
+      } else {
+         queue_insert(tmp_queue, thread);
+      }
+   }
+
+   delete_queue(sleep_thr_list);
+   sleep_thr_list = tmp_queue;
+
+   //consumir quantum
+   active_thr->quantum_restante--;
+
+   //ver se quantum terminou?
+   if(active_thr->quantum_restante <= 0) {
+      recalcular_prioridade_quantum(active_thr);
+
+      //mover para fila de expiradas
+      queue_insert(fila_expiradas->filas[active_thr->prioridade_dinamica], active_thr);
+
+      struct _sthread *old_thr = active_thr;
+
+      active_thr = escolher_proxima_thread();
+
+      if(active_thr == NULL) {
+         printf("Erro: sem threads\n");
+         exit(1);
+      }
+
+      sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
+   }else {
+      sthread_user_yield();
+   }
+}
+
+
+/*void sthread_user_dispatcher(void)
 {
    Clock++;
 
@@ -290,10 +497,106 @@ void sthread_user_dispatcher(void)
    sleep_thr_list = tmp_queue;
    
    sthread_user_yield();
-}
-
+}*/
 
 void sthread_user_yield(void)
+{
+    splx(HIGH);
+
+    struct _sthread *old_thr = active_thr;
+
+    // recoloca thread atual na fila
+    queue_insert(
+        fila_ativas->filas[old_thr->prioridade_dinamica],
+        old_thr
+    );
+
+    // escolhe próxima
+    active_thr = escolher_proxima_thread();
+
+    if(active_thr == NULL) {
+        printf("Não há threads para executar\n");
+        exit(1);
+    }
+
+    // só troca se for thread diferente
+    if(active_thr != old_thr) {
+
+        sthread_switch(
+            old_thr->saved_ctx,
+            active_thr->saved_ctx
+        );
+    }
+
+    splx(LOW);
+}
+
+//adicionar ou implementar sthread_nice
+//para alterar o valor de nice da thread atual
+//retornar a prioridade que a thread terá na próxima época caso esgote o quantum
+//com os limites entre 0 e 10
+int sthread_user_nice(int nice)
+{
+    if(nice < 0 || nice > 10)
+        return -1;
+
+    active_thr->nice = nice;
+
+    int futura_prioridade =
+        active_thr->prioridade_base
+        - active_thr->quantum_restante
+        + nice;
+
+    if(futura_prioridade < 5)
+        futura_prioridade = 5;
+
+    if(futura_prioridade > 14)
+        futura_prioridade = 14;
+
+    return futura_prioridade;
+}
+
+/*int sthread_user_nice(int nice)
+{
+    splx(HIGH);
+
+    if (nice < 0 || nice > 10) {
+        splx(LOW);
+        return -1;
+    }
+
+    int old_prio = active_thr->prioridade_dinamica;
+
+    active_thr->nice = nice;
+
+    recalcular_prioridade_quantum(active_thr);
+
+    // se mudou prioridade, reposiciona na runqueue
+    if (old_prio != active_thr->prioridade_dinamica) {
+
+        queue_insert(
+            fila_ativas->filas[active_thr->prioridade_dinamica],
+            active_thr
+        );
+
+        struct _sthread *old = active_thr;
+        active_thr = escolher_proxima_thread();
+
+        if (active_thr == NULL) {
+            printf("Erro: sem threads\n");
+            exit(1);
+        }
+
+        sthread_switch(old->saved_ctx, active_thr->saved_ctx);
+    }
+
+    splx(LOW);
+
+    return active_thr->prioridade_dinamica;
+}*/
+
+
+/*void sthread_user_yield(void)
 {
   splx(HIGH);
   struct _sthread *old_thr;
@@ -308,7 +611,7 @@ void sthread_user_yield(void)
 
   sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
   splx(LOW);
-}
+}*/
 
 
 
@@ -374,16 +677,32 @@ int sthread_user_join(sthread_t thread, void **value_ptr)
    }
    
    queue_element_t *qe = NULL;
+   // search active runqueue
+   for(int i = 0; i < MAX_PRIORITY && !found; i++) {
+
+      qe = fila_ativas->filas[i]->first;
+
+      while(qe != NULL) {
+
+         if(qe->thread->tid == thread->tid) {
+
+            found = 1;
+            break;
+         }
+
+         qe = qe->next;
+      }
+   }
 
    // search exe
-   qe = exe_thr_list->first;
+   /*qe = exe_thr_list->first;
    while (!found && qe != NULL) {
       if (qe->thread->tid == thread->tid) {
          printf("Found in exe: tid=%d\n", thread->tid);
          found = 1;
       }
       qe = qe->next;
-   }
+   }*/
 
    // search sleep
    qe = sleep_thr_list->first;
@@ -510,7 +829,7 @@ void sthread_user_mutex_lock(sthread_mutex_t lock)
     queue_insert(lock->queue, active_thr);
 
     //remove da fila de execução
-    queue_t *tmp = create_queue();
+    /*queue_t *tmp = create_queue();
 
     while(!queue_is_empty(exe_thr_list)) {
       struct _sthread *t = queue_remove(exe_thr_list);
@@ -520,7 +839,7 @@ void sthread_user_mutex_lock(sthread_mutex_t lock)
     }
 
     delete_queue(exe_thr_list);
-    exe_thr_list = tmp;
+    exe_thr_list = tmp;*/
     
     atomic_clear(&(lock->l));
 
@@ -555,7 +874,9 @@ void sthread_user_mutex_unlock(sthread_mutex_t lock)
     lock->thr = NULL;
   } else {
     lock->thr = queue_remove(lock->queue);
-    queue_insert(exe_thr_list, lock->thr);
+    queue_insert(fila_ativas->filas[lock->thr->prioridade_dinamica], lock->thr);
+    check_preemption();
+    //queue_insert(exe_thr_list, lock->thr);
   }
 
   atomic_clear(&(lock->l));
@@ -645,7 +966,8 @@ void sthread_user_monitor_signal(sthread_mon_t mon)
   if(!queue_is_empty(mon->queue)){
     /* changes blocking queue for thread */
     temp = queue_remove(mon->queue);
-    queue_insert(mon->mutex->queue, temp);
+    queue_insert(fila_ativas->filas[temp->prioridade_dinamica], temp);
+    //queue_insert(mon->mutex->queue, temp);
   }
   atomic_clear(&(mon->mutex->l));
 }
@@ -694,5 +1016,101 @@ void sthread_dummy_monitor_signal(sthread_mon_t mon)
    printf("WARNING: pthreads do not include monitors!\n");
 }
 
+void sthread_user_dump(void)
+{
+    printf("=== dump start ===\n");
 
+    printf("active thread\n");
+
+    if(active_thr != NULL) {
+
+        printf("id: %d\n", active_thr->tid);
+
+        printf("priority: %d\n",
+               active_thr->prioridade_dinamica);
+
+        printf("quantum: %d\n",
+               active_thr->quantum_restante);
+    }
+
+    printf("active runqueue\n");
+
+    for(int i = 0; i < MAX_PRIORITY; i++) {
+
+        printf("[%d]", i);
+
+        queue_element_t *qe =
+            fila_ativas->filas[i]->first;
+
+        while(qe != NULL) {
+
+            struct _sthread *t = qe->thread;
+
+            printf(" %d,%d",
+                   t->tid,
+                   t->quantum_restante);
+
+            qe = qe->next;
+        }
+
+        printf("\n");
+    }
+
+    printf("expired runqueue\n");
+
+    for(int i = 0; i < MAX_PRIORITY; i++) {
+
+        printf("[%d]", i);
+
+        queue_element_t *qe =
+            fila_expiradas->filas[i]->first;
+
+        while(qe != NULL) {
+
+            struct _sthread *t = qe->thread;
+
+            printf(" %d,%d",
+                   t->tid,
+                   t->quantum_restante);
+
+            qe = qe->next;
+        }
+
+        printf("\n");
+    }
+
+    printf("blocked list\n");
+
+    queue_element_t *qe;
+
+    qe = sleep_thr_list->first;
+
+    while(qe != NULL) {
+
+        struct _sthread *t = qe->thread;
+
+        printf("%d,%d ",
+               t->tid,
+               t->quantum_restante);
+
+        qe = qe->next;
+    }
+
+    qe = join_thr_list->first;
+
+    while(qe != NULL) {
+
+        struct _sthread *t = qe->thread;
+
+        printf("%d,%d ",
+               t->tid,
+               t->quantum_restante);
+
+        qe = qe->next;
+    }
+
+    printf("\n");
+
+    printf("=== dump end ===\n");
+}
 

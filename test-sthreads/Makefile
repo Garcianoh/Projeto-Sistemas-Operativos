@@ -1,4 +1,5 @@
 PROGRAMS = test-create test-mutex \
+	test-nice\
 	01mutex01 02mutex02 03mutex03\
 	04mutex04 05monitor01 06monitor02\
 	07monitor03 08monitor04 09monitor05
@@ -47,6 +48,10 @@ test-mutex: test-mutex.o
 
 09monitor05: 09monitor05.o
 	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o 09monitor05 09monitor05.o $(LIBSTHREAD)
+
+#adicionando regra de compilação para o nice
+test-nice: test-nice.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-nice test-nice.o $(LIBSTHREAD)
 
 
 .c.o:
