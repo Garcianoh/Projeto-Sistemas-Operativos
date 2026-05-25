@@ -18,7 +18,7 @@ void sthread_user_yield(void);
 int sthread_user_sleep(int time);
 int sthread_user_join(sthread_t thread, void **value_ptr);
 int sthread_user_nice(int nice);
-void sthread_user_dump();
+void sthread_user_dump(void);
 
 
 /* Synchronization Primitives */

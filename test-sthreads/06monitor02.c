@@ -9,7 +9,6 @@
  * Joao Garcia, 2008 */
 
 
-
 #define VALOR_PARAGEM 40
 
 static sthread_mon_t mon = NULL;
@@ -38,7 +37,7 @@ int main(int argc, char **argv) {
 	
 	mon = sthread_monitor_init();
 	
-	if (sthread_create(thread_start, (void*)&arg) == NULL) {
+	if (sthread_create(thread_start, (void*)&arg, 5) == NULL) {
 		printf("sthread_create failed\n");
 		exit(1);
 	}

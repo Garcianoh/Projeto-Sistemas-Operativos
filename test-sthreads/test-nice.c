@@ -29,9 +29,9 @@ int main()
 {
     sthread_init();
 
-    sthread_create(t1, NULL);
-    sthread_create(t2, NULL);
-    sthread_create(t3, NULL);
+    sthread_create(t1, NULL, 5);
+    sthread_create(t2, NULL, 5);
+    sthread_create(t3, NULL, 5);
 
     while(1)
         sthread_yield();

@@ -1,7 +1,7 @@
 PROGRAMS = test-create test-mutex \
-	test-nice\
-	01mutex01 02mutex02 03mutex03\
-	04mutex04 05monitor01 06monitor02\
+	test-nice \
+	01mutex01 02mutex02 03mutex03 \
+	04mutex04 05monitor01 06monitor02 \
 	07monitor03 08monitor04 09monitor05
 
 
@@ -52,6 +52,28 @@ test-mutex: test-mutex.o
 #adicionando regra de compilação para o nice
 test-nice: test-nice.o
 	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-nice test-nice.o $(LIBSTHREAD)
+
+test-prioridade: test-prioridade.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-prioridade test-prioridade.o $(LIBSTHREAD)
+
+test-rr: test-rr.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-rr test-rr.o $(LIBSTHREAD)
+
+test-sleep: test-sleep.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-sleep test-sleep.o $(LIBSTHREAD)
+
+test-join: test-join.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-join test-join.o $(LIBSTHREAD)
+
+test-mutex: test-mutex.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-mutex test-mutex.o $(LIBSTHREAD)
+
+test-monitor: test-monitor.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-monitor test-monitor.o $(LIBSTHREAD)
+
+test-deadlock: test-deadlock.o
+	$(CC) $(CFLAGS) ../sthread_lib/sthread_start.o -o test-deadlock test-deadlock.o $(LIBSTHREAD)
+
 
 
 .c.o:

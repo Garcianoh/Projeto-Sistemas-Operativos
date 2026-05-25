@@ -34,10 +34,11 @@ sthread_impl_t sthread_get_impl(void);
 void sthread_init();
 
 /* Create a new thread starting at the routine given, which will
- * be passed arg. The new thread does not necessarily execute immediatly
- * (as in, sthread_create shouldn't force a switch to the new thread).
+ * be passed arg. The priority sets the initial scheduling priority
+ * (0 = highest, 14 = lowest; 0-4 static, 5-14 dynamic).
+ * The new thread does not necessarily execute immediately.
  */
-sthread_t sthread_create(sthread_start_func_t start_routine, void *arg);
+sthread_t sthread_create(sthread_start_func_t start_routine, void *arg, int priority);
 
 /* Exit the calling thread with return value ret.
  * Note: In this version of simplethreads, there is no way
@@ -59,8 +60,15 @@ int sthread_sleep(int time);
 
 int sthread_join(sthread_t thread, void **value_ptr);
 
+/* Modifies the nice value of the calling thread.
+ * Returns the priority the thread will have in the next epoch
+ * if it exhausts its quantum. nice must be between 0 and 10.
+ */
 int sthread_nice(int nice);
- 
+
+/* Prints the state of the active, expired and blocked thread lists. */
+void sthread_dump(void);
+
 
 /**********************************************************************/
 /* Synchronization Primitives: Mutexs and Condition Variables         */

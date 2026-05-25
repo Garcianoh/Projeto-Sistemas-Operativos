@@ -4,7 +4,7 @@
 #include <sthread.h>
 
 /* TESTES DE MONITORES
- * duas threads , uma bloqueia-se com wait, a outra liberta com signal 
+ * duas threads, uma bloqueia-se com wait, a outra liberta com signal 
  * verifica comportamento correcto do monitor
  *
  * Joao Garcia, 2008 */
@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
 	mon = sthread_monitor_init();
 	
 	sthread_monitor_enter(mon);
-	if (sthread_create(thread_start, (void*)&arg) == NULL) {
+	if (sthread_create(thread_start, (void*)&arg, 5) == NULL) {
 		printf("sthread_create failed\n");
 		exit(1);
 	}

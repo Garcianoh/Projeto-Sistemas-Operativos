@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
 	
 	mutex = sthread_mutex_init();
 	
-	if (sthread_create(thread_start, (void*)&arg) == NULL) {
+	if (sthread_create(thread_start, (void*)&arg, 5) == NULL) {
 		printf("sthread_create failed\n");
 		exit(1);
 	}

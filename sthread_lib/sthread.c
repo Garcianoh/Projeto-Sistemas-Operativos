@@ -25,7 +25,7 @@ void sthread_init(void) {
   IMPL_CHOOSE(sthread_pthread_init(), sthread_user_init());
 }
 
-sthread_t sthread_create(sthread_start_func_t start_routine, void *arg) {
+sthread_t sthread_create(sthread_start_func_t start_routine, void *arg, int priority) {
   sthread_t newth;
 
   #ifdef USE_PTHREADS
@@ -33,11 +33,10 @@ sthread_t sthread_create(sthread_start_func_t start_routine, void *arg) {
 
   #else
 
-  newth = sthread_user_create(start_routine, arg, 5);
+  newth = sthread_user_create(start_routine, arg, priority);
 
   #endif
-  /*IMPL_CHOOSE(newth = sthread_pthread_create(start_routine, arg, 5),
-	      newth = sthread_user_create(start_routine, arg, 5));*/
+
   return newth;
 }
 
@@ -50,15 +49,19 @@ void sthread_yield(void) {
 }
 
 int sthread_sleep(int time) {
-   return IMPL_CHOOSE(sthread_pthread_sleep(time),sthread_user_sleep(time));
+   return IMPL_CHOOSE(sthread_pthread_sleep(time), sthread_user_sleep(time));
 }
 
 int sthread_join(sthread_t thread, void **value_ptr) {
-  return IMPL_CHOOSE(sthread_pthread_join(thread,value_ptr),sthread_user_join(thread,value_ptr));
+  return IMPL_CHOOSE(sthread_pthread_join(thread, value_ptr), sthread_user_join(thread, value_ptr));
 }
 
 int sthread_nice(int nice) {
   return IMPL_CHOOSE(-1, sthread_user_nice(nice));
+}
+
+void sthread_dump(void) {
+  IMPL_CHOOSE(, sthread_user_dump());
 }
 
 /**********************************************************************/
@@ -110,7 +113,6 @@ void sthread_monitor_exit(sthread_mon_t mon) {
 	      sthread_user_monitor_exit(mon));
 }
 
-
 void sthread_monitor_wait(sthread_mon_t mon) {
   IMPL_CHOOSE(sthread_dummy_monitor_wait(mon),
 	      sthread_user_monitor_wait(mon));
@@ -120,5 +122,3 @@ void sthread_monitor_signal(sthread_mon_t mon) {
   IMPL_CHOOSE(sthread_dummy_monitor_signal(mon),
 	      sthread_user_monitor_signal(mon));
 }
-
-
