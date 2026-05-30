@@ -122,3 +122,6 @@ void sthread_monitor_signal(sthread_mon_t mon) {
   IMPL_CHOOSE(sthread_dummy_monitor_signal(mon),
 	      sthread_user_monitor_signal(mon));
 }
+void sthread_monitor_signal_np(sthread_mon_t mon) {
+  IMPL_CHOOSE(, sthread_user_monitor_signal_np(mon));
+}

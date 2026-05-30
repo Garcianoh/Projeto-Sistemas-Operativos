@@ -109,5 +109,6 @@ void sthread_monitor_wait(sthread_mon_t mon);
 
 /* Signal the monitor's waiters */
 void sthread_monitor_signal(sthread_mon_t mon);
+void sthread_monitor_signal_np(sthread_mon_t mon);
 
 #endif /* STHREAD_H */

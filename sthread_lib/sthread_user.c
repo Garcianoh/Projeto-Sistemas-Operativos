@@ -239,8 +239,11 @@ void sthread_aux_start(void)
    acordar uma thread a dormir e fazer switch para ela */
 static void idle_loop(void)
 {
-  splx(LOW);
-  while (1) { }
+  while (1) {
+    splx(LOW);   /* garantir interrupts activos */
+    splx(HIGH);  /* simular tick para o dispatcher correr */
+    splx(LOW);
+  }
 }
 
 void sthread_user_dispatcher(void);
@@ -374,28 +377,11 @@ void sthread_user_exit(void *ret)
 
   if (!tem_executaveis) {
     if (!queue_is_empty(blocked_thr_list)) {
-      /* verificar se é deadlock real: bloqueadas que NÃO estão na sleep list */
-      int deadlock = 0;
-      queue_element_t *qe = blocked_thr_list->first;
-      while (qe != NULL) {
-        int esta_a_dormir = 0;
-        queue_element_t *sq = sleep_thr_list->first;
-        while (sq != NULL) {
-          if (sq->thread->tid == qe->thread->tid) { esta_a_dormir = 1; break; }
-          sq = sq->next;
-        }
-        if (!esta_a_dormir) { deadlock = 1; break; }
-        qe = qe->next;
-      }
-      if (deadlock) {
-        printf("Deadlock detectado!\n");
-        exit(1);
-      }
-      /* todas as bloqueadas estão a dormir: switch para idle_thr
-         o dispatcher vai acordá-las quando o tempo chegar */
+      /* há threads bloqueadas: switch para idle_thr */
+      /* o dispatcher vai encontrar threads nas activas e fazer switch */
       struct _sthread *old_thr = active_thr;
       active_thr = idle_thr;
-      sthread_switch(old_thr->saved_ctx, active_thr->saved_ctx);
+      sthread_switch(old_thr->saved_ctx, idle_thr->saved_ctx);
       splx(LOW);
       return;
     } else {
@@ -446,21 +432,7 @@ void sthread_user_dispatcher(void)
   /* se estamos na idle_thr, verificar se há threads para executar */
   if (active_thr == idle_thr) {
     /* verificar deadlock: bloqueadas que não estão no sleep */
-    int deadlock = 0;
     /* deadlock = sem activas, sem expiradas, sem sleeping, mas com bloqueadas */
-    int tem_ativas = 0;
-    for (int i = 0; i < MAX_PRIORITY; i++)
-      if (!queue_is_empty(fila_ativas->filas[i])) { tem_ativas = 1; break; }
-    int tem_expiradas = 0;
-    for (int i = 0; i < MAX_PRIORITY; i++)
-      if (!queue_is_empty(fila_expiradas->filas[i])) { tem_expiradas = 1; break; }
-    if (!tem_ativas && !tem_expiradas &&
-        queue_is_empty(sleep_thr_list) && !queue_is_empty(blocked_thr_list))
-      deadlock = 1;
-    if (deadlock) {
-      printf("Deadlock detectado!\n");
-      exit(1);
-    }
     struct _sthread *next = escolher_proxima_thread();
     if (next != NULL) {
       active_thr = next;
@@ -839,12 +811,28 @@ void sthread_user_monitor_signal(sthread_mon_t mon)
     struct _sthread *temp = queue_remove(mon->queue);
     remover_blocked(temp);
     queue_insert(fila_ativas->filas[temp->prioridade_dinamica], temp);
-    check_preemption();
   }
-
   atomic_clear(&(mon->mutex->l));
+  check_preemption();
 }
 
+
+
+void sthread_user_monitor_signal_np(sthread_mon_t mon)
+{
+  if (mon->mutex->thr != active_thr) {
+    printf("monitor signal called outside monitor\n");
+    return;
+  }
+  while (atomic_test_and_set(&(mon->mutex->l))) {}
+  if (!queue_is_empty(mon->queue)) {
+    struct _sthread *temp = queue_remove(mon->queue);
+    remover_blocked(temp);
+    queue_insert(fila_ativas->filas[temp->prioridade_dinamica], temp);
+  }
+  atomic_clear(&(mon->mutex->l));
+  /* sem check_preemption: deixar o escalonador decidir normalmente */
+}
 
 /*********************************************************************/
 /* Dummy monitors (pthreads não suporta monitores)                   */

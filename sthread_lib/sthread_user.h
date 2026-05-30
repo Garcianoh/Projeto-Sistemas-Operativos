@@ -33,6 +33,7 @@ void sthread_user_monitor_enter(sthread_mon_t mon);
 void sthread_user_monitor_exit(sthread_mon_t mon);
 void sthread_user_monitor_wait(sthread_mon_t mon);
 void sthread_user_monitor_signal(sthread_mon_t mon);
+void sthread_user_monitor_signal_np(sthread_mon_t mon);
 
 
 #endif /* STHREAD_USER_H */
